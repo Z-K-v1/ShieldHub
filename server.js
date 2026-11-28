@@ -37,26 +37,6 @@ async function initDB() {
         await pool.query(`ALTER TABLE scripts ADD COLUMN IF NOT EXISTS icon TEXT DEFAULT '';`);
         await pool.query(`ALTER TABLE channels ADD COLUMN IF NOT EXISTS read_only BOOLEAN DEFAULT FALSE;`);
 
-        try {
-            const colCheck = await pool.query(`
-                SELECT column_name FROM information_schema.columns 
-                WHERE table_name = 'scripts' AND column_name = 'public_content'
-            `);
-            if (colCheck.rows.length > 0) {
-                await pool.query(`UPDATE scripts SET real_content = COALESCE(real_content, public_content, '') WHERE real_content IS NULL`);
-                await pool.query(`ALTER TABLE scripts DROP COLUMN IF EXISTS public_content`);
-                console.log('✅ Migrated public_content → real_content');
-            }
-        } catch(e) { console.log('Migration note:', e.message); }
-
-        try {
-            await pool.query(`ALTER TABLE scripts ALTER COLUMN real_content SET DEFAULT ''`);
-        } catch(e) {}
-        try {
-            await pool.query(`UPDATE scripts SET real_content = '' WHERE real_content IS NULL`);
-            await pool.query(`ALTER TABLE scripts ALTER COLUMN real_content SET NOT NULL`);
-        } catch(e) {}
-
         const noShort = await pool.query(`SELECT id FROM scripts WHERE short_id IS NULL`);
         for (const row of noShort.rows) {
             let shortId; let exists = true;
@@ -140,7 +120,6 @@ app.get('/js/voice.js', function(req, res) {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.sendFile(__dirname + '/js/voice.js');
 });
-
 const LAYOUT_STYLES = `
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 :root{--bg:#080404;--bg1:#0e0707;--bg2:#160b0b;--border:rgba(255,255,255,0.06);--border1:rgba(255,255,255,0.1);--text:#fff;--text1:#e0e0e0;--text2:#9a9a9a;--text3:#5a5a5a;--red:#ff3b3b;--red2:#cc0000;--red-dim:rgba(255,59,59,0.12);--purple:#b855ff;--green:#22c55e;--yellow:#ffbb44}
@@ -283,6 +262,7 @@ body.screenshare-lock{overflow:hidden!important}
 @media(max-width:480px){html{font-size:14px}.page-title{font-size:22px}.content{padding:16px 12px}.btn{padding:10px 14px;font-size:12px;gap:5px}.btn-sm{padding:7px 10px;font-size:11px}.card{padding:16px;border-radius:12px}.stat-grid{grid-template-columns:1fr;gap:8px}.stat{padding:14px}.stat-value{font-size:20px}.login-card{padding:24px 20px}.script-icon{width:40px;height:40px;font-size:16px;border-radius:10px}.icon-preview{width:56px;height:56px;font-size:20px}.chat-sidebar{max-height:180px}.msg-avatar{width:28px;height:28px;font-size:11px;border-radius:8px}.badge{font-size:9.5px;padding:3px 8px}.sidebar{width:85%}}
 @media(hover:none){.channel-item{padding:11px 14px}.nav-item{padding:13px 14px}.member-item{padding:8px 10px}.member-actions{opacity:1}.channel-delete{opacity:1;width:24px;height:24px}.btn-primary:hover{transform:none}.msg-actions{opacity:1}}
 `;
+
 const TOAST_SCRIPT = `function copyText(t){navigator.clipboard.writeText(t).then(function(){var _t=document.createElement('div');_t.textContent='✅ Copied!';_t.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;padding:12px 24px;border-radius:10px;font-weight:700;font-size:14px;z-index:999999;box-shadow:0 10px 30px rgba(0,0,0,0.5);animation:copyToast 2s ease-in-out forwards;max-width:90vw;text-align:center;';document.body.appendChild(_t);setTimeout(function(){if(_t.parentNode)_t.parentNode.removeChild(_t)},2000)})}function confirmDelete(i,n){if(confirm('Delete "'+n+'"?'))window.location.href='/delete/'+i}function toggleSidebar(){var s=document.querySelector('.sidebar');var o=document.querySelector('.mobile-overlay');s.classList.toggle('open');o.classList.toggle('active')}`;
 
 function renderLayout(opts) {
@@ -300,7 +280,6 @@ function renderScriptIcon(icon, fallbackText) {
     var fb = (fallbackText || 'ZK').replace(/"/g, '').replace(/'/g, '');
     return '<div class="script-icon"><img src="' + src.replace(/"/g, '&quot;') + '" onerror="this.onerror=null;this.parentNode.innerHTML=\'' + fb + '\'" alt=""></div>';
 }
-
 // ==================== AUTH ====================
 app.get('/login', function(req, res) {
     var f = '<link rel="icon" type="image/svg+xml" href="' + FAVICON_DATA + '">';
@@ -415,7 +394,6 @@ app.post('/create', requireLogin, async function(req, res) {
         res.redirect('/');
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
-
 // ==================== EDIT ====================
 app.get('/edit/:token', requireLogin, async function(req, res) {
     try {
@@ -485,6 +463,7 @@ app.post('/edit/:token', requireLogin, async function(req, res) {
 app.get('/delete/:token', requireLogin, async function(req, res) {
     try { const r = await pool.query('SELECT * FROM scripts WHERE token = $1', [req.params.token]); if (r.rows.length === 0) return res.redirect('/'); const s = r.rows[0]; const isAdmin = req.session.user.role === 'ADMIN'; if (s.owner !== req.session.user.username && !isAdmin) return res.status(403).send("Denied"); await pool.query('DELETE FROM scripts WHERE token = $1', [req.params.token]); await pool.query('DELETE FROM execution_logs WHERE script_id = $1', [s.id]); const back = req.query.back === 'admin' ? '/admin' : (req.query.back === 'adminuser' ? '/admin/user/' + encodeURIComponent(s.owner) : '/'); res.redirect(back); } catch (e) { res.status(500).send('Error'); }
 });
+
 // ==================== PRETTY URL ====================
 app.get('/:scriptName/:version/id=:shortId', async function(req, res) {
     try {
@@ -566,7 +545,6 @@ app.get('/logs/:token', requireLogin, async function(req, res) {
         res.send(renderLayout({ title: 'Logs', pageTitle: 'Execution Logs', pageSubtitle: s.name, content: stats + (rows || '<div class="empty"><div>No logs yet</div></div>'), user: req.session.user, activeNav: 'dashboard' }));
     } catch (e) { res.status(500).send('Error'); }
 });
-
 // ==================== ADMIN ====================
 app.get('/admin', requireLogin, requireAdmin, async function(req, res) {
     try {
@@ -606,6 +584,7 @@ app.get('/admin/user/:username', requireLogin, requireAdmin, async function(req,
         res.send(renderLayout({ title: ti.username, pageTitle: ti.username + "'s Scripts", content: header + scriptRows, user: req.session.user, activeNav: 'admin' }));
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
+
 // ==================== SERVERS ====================
 app.get('/servers', requireLogin, async function(req, res) {
     const me = req.session.user.username;
@@ -651,7 +630,6 @@ app.post('/api/servers/join', requireLogin, async function(req, res) {
         res.json(srv);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 // ==================== SERVER VIEW ====================
 app.get('/server/:id', requireLogin, async function(req, res) {
     try {
