@@ -37,7 +37,6 @@ async function initDB() {
         await pool.query(`ALTER TABLE scripts ADD COLUMN IF NOT EXISTS icon TEXT DEFAULT '';`);
         await pool.query(`ALTER TABLE channels ADD COLUMN IF NOT EXISTS read_only BOOLEAN DEFAULT FALSE;`);
 
-        // 🔥 FIX: Migrate old public_content column
         try {
             const colCheck = await pool.query(`
                 SELECT column_name FROM information_schema.columns 
@@ -50,7 +49,6 @@ async function initDB() {
             }
         } catch(e) { console.log('Migration note:', e.message); }
 
-        // Siguraduhing may default at NOT NULL ang real_content
         try {
             await pool.query(`ALTER TABLE scripts ALTER COLUMN real_content SET DEFAULT ''`);
         } catch(e) {}
@@ -285,7 +283,6 @@ body.screenshare-lock{overflow:hidden!important}
 @media(max-width:480px){html{font-size:14px}.page-title{font-size:22px}.content{padding:16px 12px}.btn{padding:10px 14px;font-size:12px;gap:5px}.btn-sm{padding:7px 10px;font-size:11px}.card{padding:16px;border-radius:12px}.stat-grid{grid-template-columns:1fr;gap:8px}.stat{padding:14px}.stat-value{font-size:20px}.login-card{padding:24px 20px}.script-icon{width:40px;height:40px;font-size:16px;border-radius:10px}.icon-preview{width:56px;height:56px;font-size:20px}.chat-sidebar{max-height:180px}.msg-avatar{width:28px;height:28px;font-size:11px;border-radius:8px}.badge{font-size:9.5px;padding:3px 8px}.sidebar{width:85%}}
 @media(hover:none){.channel-item{padding:11px 14px}.nav-item{padding:13px 14px}.member-item{padding:8px 10px}.member-actions{opacity:1}.channel-delete{opacity:1;width:24px;height:24px}.btn-primary:hover{transform:none}.msg-actions{opacity:1}}
 `;
-
 const TOAST_SCRIPT = `function copyText(t){navigator.clipboard.writeText(t).then(function(){var _t=document.createElement('div');_t.textContent='✅ Copied!';_t.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;padding:12px 24px;border-radius:10px;font-weight:700;font-size:14px;z-index:999999;box-shadow:0 10px 30px rgba(0,0,0,0.5);animation:copyToast 2s ease-in-out forwards;max-width:90vw;text-align:center;';document.body.appendChild(_t);setTimeout(function(){if(_t.parentNode)_t.parentNode.removeChild(_t)},2000)})}function confirmDelete(i,n){if(confirm('Delete "'+n+'"?'))window.location.href='/delete/'+i}function toggleSidebar(){var s=document.querySelector('.sidebar');var o=document.querySelector('.mobile-overlay');s.classList.toggle('open');o.classList.toggle('active')}`;
 
 function renderLayout(opts) {
@@ -309,16 +306,41 @@ app.get('/login', function(req, res) {
     var f = '<link rel="icon" type="image/svg+xml" href="' + FAVICON_DATA + '">';
     res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5"><title>Login · ' + BRAND_SHORT + '</title>' + f + '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>' + LAYOUT_STYLES + '</style></head><body><div class="login-wrap"><div class="login-card"><div class="login-logo"><img src="' + FAVICON_DATA + '" alt="ZK"></div><div class="login-title">Welcome back</div><div class="login-sub">Sign in to continue</div><form method="POST" action="/login"><input type="text" name="username" placeholder="Username" required autofocus><input type="password" name="password" placeholder="Password" required><button type="submit" class="btn btn-primary" style="width:100%">Sign In</button></form><div class="login-err">' + (req.query.error ? 'Invalid credentials' : '') + '</div><a href="/register" class="login-link">Create account</a></div></div></body></html>');
 });
+
 app.post('/login', async function(req, res) {
-    try { const { username, password } = req.body; const r = await pool.query('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [username]); if (r.rows.length === 0) return res.redirect('/login?error=1'); const u = r.rows[0]; if (u.password !== password) return res.redirect('/login?error=1'); req.session.user = { username: u.username, role: u.role }; res.redirect('/'); } catch (e) { res.redirect('/login?error=1'); }
+    try {
+        const username = (req.body.username || '').trim();
+        const password = (req.body.password || '').trim();
+        console.log(`[LOGIN] Attempt: "${username}" | PassLen: ${password.length}`);
+        const r = await pool.query('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [username]);
+        if (r.rows.length === 0) {
+            console.log(`[LOGIN] User "${username}" NOT FOUND in DB.`);
+            return res.redirect('/login?error=1');
+        }
+        const u = r.rows[0];
+        const dbPassword = (u.password || '').trim();
+        if (dbPassword !== password) {
+            console.log(`[LOGIN] Password mismatch for "${username}". DB:"${dbPassword}" | Input:"${password}"`);
+            return res.redirect('/login?error=1');
+        }
+        console.log(`[LOGIN] SUCCESS: ${username}`);
+        req.session.user = { username: u.username, role: u.role };
+        res.redirect('/');
+    } catch (e) {
+        console.error('[LOGIN ERROR]', e);
+        res.redirect('/login?error=1');
+    }
 });
+
 app.get('/register', function(req, res) {
     var f = '<link rel="icon" type="image/svg+xml" href="' + FAVICON_DATA + '">';
     res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5"><title>Register · ' + BRAND_SHORT + '</title>' + f + '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>' + LAYOUT_STYLES + '</style></head><body><div class="login-wrap"><div class="login-card"><div class="login-logo"><img src="' + FAVICON_DATA + '" alt="ZK"></div><div class="login-title">Create account</div><div class="login-sub">Join ' + BRAND_SHORT + '</div><form method="POST" action="/register"><input type="text" name="username" placeholder="Username" required><input type="password" name="password" placeholder="Password" required><input type="password" name="confirmPassword" placeholder="Confirm password" required><button type="submit" class="btn btn-primary" style="width:100%">Create Account</button></form><div class="login-err">' + (req.query.error || '') + '</div><a href="/login" class="login-link">Back to sign in</a></div></div></body></html>');
 });
+
 app.post('/register', async function(req, res) {
     try { const { username, password, confirmPassword } = req.body; if (password !== confirmPassword) return res.redirect('/register?error=Passwords do not match'); if (username.length < 2 || password.length < 4) return res.redirect('/register?error=Min 2 chars, 4 chars pass'); const ex = await pool.query('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [username]); if (ex.rows.length > 0) return res.redirect('/register?error=Username taken'); const role = username === 'Z-K' ? 'ADMIN' : 'USER'; await pool.query('INSERT INTO users (username, password, role) VALUES ($1, $2, $3)', [username, password, role]); res.redirect('/login?registered=1'); } catch (e) { res.redirect('/register?error=Server error'); }
 });
+
 app.get('/logout', function(req, res) { req.session.destroy(); res.redirect('/login'); });
 
 // ==================== DASHBOARD ====================
@@ -378,6 +400,7 @@ app.get('/create', requireLogin, function(req, res) {
     '</div>';
     res.send(renderLayout({ title: 'Create', pageTitle: 'Create Script', pageSubtitle: 'Add a new Lua script', content: content, user: req.session.user, activeNav: 'create' }));
 });
+
 app.post('/create', requireLogin, async function(req, res) {
     try {
         const name = req.body.name, version = req.body.version || 'V1', content = req.body.content;
@@ -443,6 +466,7 @@ app.get('/edit/:token', requireLogin, async function(req, res) {
         res.send(renderLayout({ title: 'Edit', pageTitle: 'Edit Script', pageSubtitle: s.name, content: content, user: req.session.user, activeNav: 'dashboard' }));
     } catch (e) { console.error(e); res.status(500).send('Error: ' + e.message); }
 });
+
 app.post('/edit/:token', requireLogin, async function(req, res) {
     try {
         const r = await pool.query('SELECT * FROM scripts WHERE token = $1', [req.params.token]);
@@ -461,7 +485,6 @@ app.post('/edit/:token', requireLogin, async function(req, res) {
 app.get('/delete/:token', requireLogin, async function(req, res) {
     try { const r = await pool.query('SELECT * FROM scripts WHERE token = $1', [req.params.token]); if (r.rows.length === 0) return res.redirect('/'); const s = r.rows[0]; const isAdmin = req.session.user.role === 'ADMIN'; if (s.owner !== req.session.user.username && !isAdmin) return res.status(403).send("Denied"); await pool.query('DELETE FROM scripts WHERE token = $1', [req.params.token]); await pool.query('DELETE FROM execution_logs WHERE script_id = $1', [s.id]); const back = req.query.back === 'admin' ? '/admin' : (req.query.back === 'adminuser' ? '/admin/user/' + encodeURIComponent(s.owner) : '/'); res.redirect(back); } catch (e) { res.status(500).send('Error'); }
 });
-
 // ==================== PRETTY URL ====================
 app.get('/:scriptName/:version/id=:shortId', async function(req, res) {
     try {
@@ -583,7 +606,6 @@ app.get('/admin/user/:username', requireLogin, requireAdmin, async function(req,
         res.send(renderLayout({ title: ti.username, pageTitle: ti.username + "'s Scripts", content: header + scriptRows, user: req.session.user, activeNav: 'admin' }));
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
-
 // ==================== SERVERS ====================
 app.get('/servers', requireLogin, async function(req, res) {
     const me = req.session.user.username;
